@@ -42,7 +42,14 @@ export function errorHandler(err, req, res, next){
     }
 
     // prisma error codes (P2025-> 404, P2002-> 409, P2003-> 409)
-    console.error(err);                              // log it for us
+    // STEP 12 TODO: Prisma errors carry a code in err.code. Map them HERE, once,
+    //   so no route has to think about them:
+      if (err.code === "P2025") return res.status(404).json({ error: "record not found" });
+      if (err.code === "P2002") return res.status(409).json({ error: "this value already exists" });
+      if (err.code === "P2003") return res.status(409).json({ error: "this record is still referenced by another one" });
+
+
+    console.error(err);                             // log it for us
   res.status(500).json({ error: "internal error" }); // never leak details to the client
     
 

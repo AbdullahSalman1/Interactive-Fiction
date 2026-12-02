@@ -1,18 +1,229 @@
-// Routes for /api/stories    (owner: Partner A)
-//
-// import { Router } from "express";
-// import { prisma } from "../db.js";
-// const router = Router();
-// ... routes ...
-// export default router;
-//
-// STEP 6  GET    /api/stories                  -> 200 [stories]
-// STEP 6  POST   /api/stories                  -> 201 the new story   (validate title!)
-// STEP 7  GET    /api/stories/:id              -> 200 story + its scenes, 404 if missing
-// STEP 7  PATCH  /api/stories/:id              -> 200 (title, summary, start scene)
-//            - start scene must belong to THIS story -> else 400
-// STEP 7  DELETE /api/stories/:id              -> 204, NO body: res.status(204).end()
-// STEP 8  GET    /api/stories/:id/scenes       -> 200 [scenes]
-// STEP 8  POST   /api/stories/:id/scenes       -> 201 the new scene
-// STEP 13 POST   /api/stories/:id/publish      -> 200, or 409 + details (RULE 3, uses graph.js)
-// STEP 14 GET    /api/stories?published=&q=&page=&perPage=   (perPage capped, e.g. max 50)
+/**
+ * Routes for stories, mounted at /api/stories (see src/app.js).
+ *
+ *   GET    /api/stories               list all stories (home page)
+ *   POST   /api/stories               create a story
+ *   GET    /api/stories/:id           one story with its scenes (story editor)
+ *   PATCH  /api/stories/:id           edit title, summary or start scene
+ *   DELETE /api/stories/:id           delete a story and everything in it
+ *   GET    /api/stories/:id/scenes    the scenes of one story
+ *   POST   /api/stories/:id/scenes    add a scene to a story
+ *   POST   /api/stories/:id/publish   publish, only if the story graph is valid (Rule 3)
+ *
+ * Scenes are created here, under their story, because a scene cannot exist
+ * without one: the story comes from the URL, never from the request body.
+ * Everything else about a scene lives in src/routes/scenes.js.
+ *
+ * Errors are thrown as HttpError and turned into responses by errorHandler
+ * (src/errors.js), which also maps Prisma's P2025 "record not found" to 404.
+ *
+ * Owner: Partner A.
+ */
+import { Router } from "express";
+import { prisma } from "../db.js";
+import { HttpError } from "../errors.js";
+import { parseId, requireString, optionalString, optionalBoolean } from "../validation.js";
+import { validateStoryGraph } from "../graph.js";
+
+const router = Router();
+
+/**
+ * GET /api/stories
+ * 200 -> every story, newest first. Each story carries `_count.scenes`, the
+ *        number of its scenes, which Prisma computes in the database without
+ *        loading the scenes themselves.
+ *
+ * Not yet done (Step 14, Level 18): pagination and filtering with
+ * ?page=&perPage=&q=&published=, with an upper bound on perPage.
+ */
+router.get("/", async (req, res) => {
+  const stories = await prisma.story.findMany({
+    orderBy: { createdAt: "desc" },
+    include: { _count: { select: { scenes: true } } },
+  });
+  res.json(stories);
+});
+
+/**
+ * POST /api/stories     body: { title, summary? }
+ * A new story has no scenes and therefore no start scene yet (startSceneId is
+ * null): the start is chosen later with PATCH, once scenes exist. This is the
+ * "chicken-and-egg" cost of storing the start scene on Story (Option A).
+ *
+ * 201 -> the new story.
+ * 400 -> missing or invalid title / summary.
+ */
+router.post("/", async (req, res) => {
+  const title = requireString(req.body?.title, "title");
+  const summary =
+    optionalString(req.body?.summary, "summary", { max: 1000, allowEmpty: true }) ?? "";
+
+  const story = await prisma.story.create({ data: { title, summary } });
+  res.status(201).json(story);
+});
+
+/**
+ * GET /api/stories/:id
+ * 200 -> the story with its scenes (oldest first), everything the story
+ *        editor needs in one request.
+ * 400 -> the id is not a positive integer.
+ * 404 -> no story has this id.
+ */
+router.get("/:id", async (req, res) => {
+  const id = parseId(req.params.id);
+  const story = await prisma.story.findUnique({
+    where: { id },
+    include: { scenes: { orderBy: { id: "asc" } } },
+  });
+  if (!story) throw new HttpError(404, "story not found");
+  res.json(story);
+});
+
+/**
+ * PATCH /api/stories/:id     body: { title?, summary?, startSceneId? }
+ * Partial update: only the fields present in the request change.
+ *
+ * startSceneId:
+ *   - null   -> removes the start scene
+ *   - an id  -> must be a scene of THIS story. The schema only guarantees the
+ *               scene exists; it cannot guarantee it belongs to the same story,
+ *               so the API checks it. This check is the price of Option A.
+ *
+ * 200 -> the updated story.
+ * 400 -> an invalid field, or a start scene from another story.
+ * 404 -> no story has this id.
+ */
+router.patch("/:id", async (req, res) => {
+  const id = parseId(req.params.id);
+
+  // Check the story first, so a missing story is reported as 404 even when
+  // the request also contains a start scene to validate.
+  const existing = await prisma.story.findUnique({ where: { id } });
+  if (!existing) throw new HttpError(404, "story not found");
+
+  // A request without a JSON body leaves req.body undefined: treat it as "nothing sent".
+  const input = req.body ?? {};
+
+  // Only fields that were sent are copied into `data`, so a client cannot
+  // change anything else (published, createdAt...).
+  const data = {};
+
+  const title = optionalString(input.title, "title");
+  if (title !== undefined) data.title = title;
+
+  const summary = optionalString(input.summary, "summary", { max: 1000, allowEmpty: true });
+  if (summary !== undefined) data.summary = summary;
+
+  if ("startSceneId" in input) {
+    if (input.startSceneId === null) {
+      data.startSceneId = null;
+    } else {
+      const sceneId = parseId(input.startSceneId, "startSceneId");
+      const scene = await prisma.scene.findUnique({ where: { id: sceneId } });
+      if (!scene || scene.storyId !== id) {
+        throw new HttpError(400, "the start scene must belong to this story");
+      }
+      data.startSceneId = sceneId;
+    }
+  }
+
+  const story = await prisma.story.update({ where: { id }, data });
+  res.json(story);
+});
+
+/**
+ * DELETE /api/stories/:id
+ * The database removes the story's scenes too (onDelete: Cascade on
+ * Scene -> Story), and with them every choice leaving or reaching those scenes.
+ *
+ * 204 -> deleted. A 204 response has no body, so .end() and never .json().
+ * 404 -> no story has this id (Prisma P2025, mapped in errorHandler).
+ */
+router.delete("/:id", async (req, res) => {
+  const id = parseId(req.params.id);
+  await prisma.story.delete({ where: { id } });
+  res.status(204).end();
+});
+
+/**
+ * GET /api/stories/:id/scenes
+ * 200 -> the story's scenes, oldest first (used to fill the "leads to" list
+ *        in the scene editor).
+ * 404 -> no story has this id. Checked explicitly: without it, a missing story
+ *        would answer an empty list and hide the mistake.
+ */
+router.get("/:id/scenes", async (req, res) => {
+  const id = parseId(req.params.id);
+  const story = await prisma.story.findUnique({ where: { id } });
+  if (!story) throw new HttpError(404, "story not found");
+
+  const scenes = await prisma.scene.findMany({
+    where: { storyId: id },
+    orderBy: { id: "asc" },
+  });
+  res.json(scenes);
+});
+
+/**
+ * POST /api/stories/:id/scenes     body: { title, body?, isEnding? }
+ * The story id comes from the URL, never from the body, so a client cannot
+ * create a scene in a different story than the one it is editing.
+ *
+ * 201 -> the new scene.
+ * 400 -> invalid title, body or isEnding.
+ * 404 -> no story has this id.
+ */
+router.post("/:id/scenes", async (req, res) => {
+  const storyId = parseId(req.params.id);
+  const story = await prisma.story.findUnique({ where: { id: storyId } });
+  if (!story) throw new HttpError(404, "story not found");
+
+  const title = requireString(req.body?.title, "title");
+  // A scene's text may stay blank while the author is still writing it.
+  const body = optionalString(req.body?.body, "body", { max: 5000, allowEmpty: true }) ?? "";
+  // optionalBoolean, not Boolean(): Boolean("false") is true in JavaScript.
+  const isEnding = optionalBoolean(req.body?.isEnding, "isEnding") ?? false;
+
+  const scene = await prisma.scene.create({ data: { title, body, isEnding, storyId } });
+  res.status(201).json(scene);
+});
+
+/**
+ * POST /api/stories/:id/publish
+ * RULE 3 - a story cannot be published broken. The story must have a start
+ * scene, every scene must be reachable from it, and every scene must have a
+ * choice or be an ending. The checking itself lives in src/graph.js; this
+ * route only loads the data and turns the result into a response.
+ *
+ * 200 -> the story, now published.
+ * 404 -> no story has this id.
+ * 409 -> the graph is broken. The body names the offending scenes:
+ *        { "error": "this story cannot be published",
+ *          "details": { "missingStart"?: true, "unreachable": [...], "deadEnds": [...] } }
+ *        409 Conflict, not 400: the request is well-formed, but the story's
+ *        current state does not allow it.
+ */
+router.post("/:id/publish", async (req, res) => {
+  const id = parseId(req.params.id);
+
+  // One query loads the story, all its scenes, and the choices leaving each scene.
+  const story = await prisma.story.findUnique({
+    where: { id },
+    include: { scenes: { include: { choicesOut: true } } },
+  });
+  if (!story) throw new HttpError(404, "story not found");
+
+  // Flatten the nested result into the plain lists validateStoryGraph expects.
+  const scenes = story.scenes.map((s) => ({ id: s.id, title: s.title, isEnding: s.isEnding }));
+  const choices = story.scenes.flatMap((s) => s.choicesOut);
+
+  const result = validateStoryGraph({ startSceneId: story.startSceneId, scenes, choices });
+  if (!result.ok) {
+    throw new HttpError(409, "this story cannot be published", result.details);
+  }
+
+  const updated = await prisma.story.update({ where: { id }, data: { published: true } });
+  res.json(updated);
+});
+
+export default router;

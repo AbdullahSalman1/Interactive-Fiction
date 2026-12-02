@@ -16,6 +16,10 @@
 
 import express from "express";
 import {notFound, errorHandler} from "./errors.js";
+import storiesRouter from "./routes/stories.js";
+import scenesRouter from "./routes/scenes.js";
+import choicesRouter from "./routes/choices.js";
+import playsRouter from "./routes/plays.js";
 
 export const app = express();
 
@@ -30,6 +34,10 @@ app.use(express.static("public"));
 app.get("/api/health", (req,res) => {
     res.json({ok:true});
 });
+app.use("/api/stories", storiesRouter);   // stories + their scenes + publish
+app.use("/api/scenes", scenesRouter);     // one scene + creating its choices
+app.use("/api/choices", choicesRouter);   // edit / delete one choice
+app.use("/api/plays", playsRouter);       // playing a story (RULE 2)
 
 
 //4. Nothing matched -> 404 JSON
