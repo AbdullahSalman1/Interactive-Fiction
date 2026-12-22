@@ -1,10 +1,7 @@
-// UNIT tests for src/graph.js - no server, no database.     (owner: Partner A)
-// Run: npm test
-// STEP 13: when validateStoryGraph is written, remove `{ todo: ... }` from each
-// test and fill in the body.
+// UNIT tests for src/graph.js - no server, no database.     Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-// import { validateStoryGraph } from "../src/graph.js";   // <- uncomment in STEP 13
+import { validateStoryGraph } from "../src/graph.js";
 
 // A small valid story to reuse:  1 -> 2 -> 3 (ending)
 const scenes = [
@@ -17,25 +14,32 @@ const choices = [
   { id: 11, fromSceneId: 2, toSceneId: 3 },
 ];
 
-test("a valid story passes", { todo: "STEP 13" }, () => {
-  // const result = validateStoryGraph({ startSceneId: 1, scenes, choices });
-  // assert.deepEqual(result, { ok: true });
+test("a valid story passes", () => {
+  assert.deepEqual(validateStoryGraph({ startSceneId: 1, scenes, choices }), { ok: true });
 });
 
-test("a scene nobody can reach is reported", { todo: "STEP 13" }, () => {
-  // add scene { id: 4, title: "The attic", isEnding: true } with NO choice leading to it
-  // -> result.ok === false
-  // -> result.details.unreachable deepEquals [{ id: 4, title: "The attic" }]
+test("a scene nobody can reach is reported", () => {
+  const attic = { id: 4, title: "The attic", isEnding: true };
+  const result = validateStoryGraph({ startSceneId: 1, scenes: [...scenes, attic], choices });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.details, { unreachable: [{ id: 4, title: "The attic" }], deadEnds: [] });
 });
 
-test("a dead end is reported", { todo: "STEP 13" }, () => {
-  // make scene 3 NOT an ending (isEnding: false) -> it has no choice -> dead end
-  // -> result.details.deadEnds deepEquals [{ id: 3, title: "End" }]
+test("a dead end is reported", () => {
+  const noEnding = scenes.map((scene) => ({ ...scene, isEnding: false }));
+  const result = validateStoryGraph({ startSceneId: 1, scenes: noEnding, choices });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.details, { unreachable: [], deadEnds: [{ id: 3, title: "End" }] });
 });
 
-test("a story without a start scene is refused", { todo: "STEP 13" }, () => {
-  // startSceneId: null -> result.ok === false and result.details.missingStart === true
+test("a story without a start scene is refused", () => {
+  const result = validateStoryGraph({ startSceneId: null, scenes, choices });
+  assert.equal(result.ok, false);
+  assert.equal(result.details.missingStart, true);
 });
 
-// keep these two names used until STEP 13 so the linter stays quiet
-void assert; void scenes; void choices;
+test("a loop does not trap the walk", () => {
+  const goBack = { id: 12, fromSceneId: 2, toSceneId: 1 };
+  const result = validateStoryGraph({ startSceneId: 1, scenes, choices: [...choices, goBack] });
+  assert.deepEqual(result, { ok: true });
+});
