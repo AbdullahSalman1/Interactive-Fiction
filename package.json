@@ -5,7 +5,7 @@
   "type": "module",
   "main": "src/server.js",
   "scripts": {
-    "setup": "prisma migrate deploy && prisma generate && node prisma/seed.js",
+    "setup": "node prisma/ensure-env.js && prisma migrate deploy && prisma generate && node prisma/seed.js",
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "test": "node --test",
