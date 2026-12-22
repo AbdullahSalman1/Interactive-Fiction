@@ -5,7 +5,8 @@ import { prisma } from "../src/db.js";
 
 async function main() {
   // 1. Empty the tables, so running the seed twice doesn't create duplicates.
-  //    Choices first, then scenes, then stories (children before parents).
+  //    Children before parents: playthroughs and choices, then scenes, then stories.
+  await prisma.playthrough.deleteMany();
   await prisma.choice.deleteMany();
   await prisma.scene.deleteMany();
   await prisma.story.deleteMany();

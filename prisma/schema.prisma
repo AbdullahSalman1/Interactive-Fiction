@@ -25,6 +25,8 @@ model Story {
 
   startSceneId Int?     @unique
   startScene   Scene?   @relation("StoryStart", fields: [startSceneId], references: [id], onDelete: SetNull)
+
+  playthroughs Playthrough[]
 }
 
 
@@ -41,6 +43,8 @@ model Scene {
 
   choicesOut Choice[] @relation("ChoiceFrom")
   choicesIn  Choice[] @relation("ChoiceTo")
+
+  playthroughsHere Playthrough[]
 }
 
 model Choice {
@@ -54,26 +58,16 @@ model Choice {
   toScene     Scene  @relation("ChoiceTo", fields: [toSceneId], references: [id], onDelete: Cascade)
 }
 
-// TODO (STEP 11, owner: Partner B): model Playthrough
-//   It remembers WHICH story is played and WHICH scene the player is on.
-//   That is what makes "the server owns the game state" possible (RULE 2).
-//
-//   model Playthrough {
-//     id             Int      @id @default(autoincrement())
-//     createdAt      DateTime @default(now())
-//
-//     storyId        Int
-//     story          Story    @relation(fields: [storyId], references: [id], onDelete: Cascade)
-//
-//     currentSceneId Int
-//     currentScene   Scene    @relation(fields: [currentSceneId], references: [id], onDelete: Cascade)
-//   }
-//
-//   Prisma also needs the OTHER end of each relation:
-//     in model Story, add:   playthroughs     Playthrough[]
-//     in model Scene, add:   playthroughsHere Playthrough[]
-//
-//   No relation names needed here: Playthrough has only ONE link to Story
-//   and ONE link to Scene, so Prisma is not confused.
-//
-//   Then: stop the server, run  npm run db:migrate  and name it  add-playthrough
+// One game in progress. It remembers WHICH story is played and WHICH scene the
+// player is on, so the server never has to ask the browser (RULE 2).
+// No relation names needed: there is only one link to Story and one to Scene.
+model Playthrough {
+  id             Int      @id @default(autoincrement())
+  createdAt      DateTime @default(now())
+
+  storyId        Int
+  story          Story    @relation(fields: [storyId], references: [id], onDelete: Cascade)
+
+  currentSceneId Int
+  currentScene   Scene    @relation(fields: [currentSceneId], references: [id], onDelete: Cascade)
+}
