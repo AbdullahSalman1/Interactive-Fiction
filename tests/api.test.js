@@ -175,3 +175,22 @@ test("RULE 3: a broken story is refused with details, then published once fixed"
   assert.equal(accepted.status, 200);
   assert.equal(accepted.body.published, true);
 });
+
+test("GET /api/stories is paginated and filtered, with a maximum perPage", async () => {
+  const tag = `paging-${Date.now()}`; // unique, so other stories don't interfere
+  const ids = [];
+  for (const n of [1, 2, 3]) ids.push((await createStory(`${tag} ${n}`)).id);
+
+  const first = await call("GET", `/stories?q=${tag}&perPage=2`);
+  assert.equal(first.status, 200);
+  assert.equal(first.body.total, 3);
+  assert.deepEqual(first.body.items.map((s) => s.id), [ids[2], ids[1]]); // newest first
+
+  const second = await call("GET", `/stories?q=${tag}&perPage=2&page=2`);
+  assert.deepEqual(second.body.items.map((s) => s.id), [ids[0]]);
+
+  assert.equal((await call("GET", `/stories?q=${tag}&published=true`)).body.total, 0);
+  assert.equal((await call("GET", "/stories?perPage=100000")).body.perPage, 50);
+  assert.equal((await call("GET", "/stories?page=abc")).status, 400);
+  assert.equal((await call("GET", "/stories?published=maybe")).status, 400);
+});

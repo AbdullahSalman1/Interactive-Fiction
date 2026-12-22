@@ -1,7 +1,7 @@
 /**
  * Routes for stories, mounted at /api/stories (see src/app.js).
  *
- *   GET    /api/stories               list all stories (home page)
+ *   GET    /api/stories               list stories, filtered and paginated (home page)
  *   POST   /api/stories               create a story
  *   GET    /api/stories/:id           one story with its scenes (story editor)
  *   PATCH  /api/stories/:id           edit title, summary or start scene
@@ -22,26 +22,55 @@
 import { Router } from "express";
 import { prisma } from "../db.js";
 import { HttpError } from "../errors.js";
-import { parseId, requireString, optionalString, optionalBoolean } from "../validation.js";
+import {
+  parseId,
+  parsePageParam,
+  requireString,
+  optionalString,
+  optionalBoolean,
+} from "../validation.js";
 import { validateStoryGraph } from "../graph.js";
 
 const router = Router();
 
+/** Upper bound on ?perPage=, so one caller cannot request the whole table. */
+const MAX_PER_PAGE = 50;
+
 /**
- * GET /api/stories
- * 200 -> every story, newest first. Each story carries `_count.scenes`, the
- *        number of its scenes, which Prisma computes in the database without
+ * GET /api/stories     ?q= &published=true|false &page= &perPage=
+ * 200 -> { items, page, perPage, total }, newest first. `total` counts every
+ *        match, not only this page, so the front end knows if there is a next one.
+ *        Each story carries `_count.scenes`, computed by the database without
  *        loading the scenes themselves.
- *
- * Not yet done (Step 14, Level 18): pagination and filtering with
- * ?page=&perPage=&q=&published=, with an upper bound on perPage.
+ * 400 -> page or perPage is not a positive integer, published is not true/false.
  */
 router.get("/", async (req, res) => {
-  const stories = await prisma.story.findMany({
-    orderBy: { createdAt: "desc" },
-    include: { _count: { select: { scenes: true } } },
-  });
-  res.json(stories);
+  const page = parsePageParam(req.query.page, "page", { fallback: 1 });
+  const perPage = parsePageParam(req.query.perPage, "perPage", { fallback: 10, max: MAX_PER_PAGE });
+  const q = optionalString(req.query.q, "q", { allowEmpty: true });
+
+  const where = {};
+  if (q) where.title = { contains: q };
+  if (req.query.published !== undefined) {
+    // Query values are strings: "false" is truthy, so compare the text itself.
+    if (!["true", "false"].includes(req.query.published)) {
+      throw new HttpError(400, "published must be true or false");
+    }
+    where.published = req.query.published === "true";
+  }
+
+  const [items, total] = await Promise.all([
+    prisma.story.findMany({
+      where,
+      // id breaks ties, so a story never appears on two pages.
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: (page - 1) * perPage,
+      take: perPage,
+      include: { _count: { select: { scenes: true } } },
+    }),
+    prisma.story.count({ where }),
+  ]);
+  res.json({ items, page, perPage, total });
 });
 
 /**

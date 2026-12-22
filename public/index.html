@@ -17,9 +17,26 @@
       <button type="submit">Create story</button>
     </form>
 
+    <form id="search-form">
+      <label>Search titles <input name="q" type="search"></label>
+      <label>Show
+        <select name="published">
+          <option value="">all stories</option>
+          <option value="true">published</option>
+          <option value="false">drafts</option>
+        </select>
+      </label>
+      <button type="submit">Search</button>
+    </form>
+
     <!-- The three states: loading / result / error -->
     <p id="status" aria-live="polite"></p>
     <ul id="story-list"></ul>
+    <nav id="pager" aria-label="Pages" hidden>
+      <button type="button" id="prev-page">Previous</button>
+      <span id="page-info"></span>
+      <button type="button" id="next-page">Next</button>
+    </nav>
   </main>
   <script type="module" src="/js/pages/storyList.js"></script>
 </body>

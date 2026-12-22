@@ -133,3 +133,18 @@ export function optionalBoolean(value, name) {
   }
   return value;
 }
+
+/**
+ * Reads a page number or page size from the query string.
+ * Not sent -> `fallback`. Above `max` -> lowered to `max`, so one caller cannot
+ * request everything. Anything that is not a positive integer -> 400.
+ *
+ * @param {unknown} value
+ * @param {string}  name
+ * @param {{fallback: number, max?: number}} options
+ * @returns {number}
+ */
+export function parsePageParam(value, name, { fallback, max = 1_000_000 }) {
+  if (value === undefined) return fallback;
+  return Math.min(parseId(value, name), max);
+}
